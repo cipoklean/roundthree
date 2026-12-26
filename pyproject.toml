@@ -25,6 +25,9 @@ dev = ["pytest>=8,<9", "pytest-asyncio>=0.24,<1"]
 [tool.setuptools.packages.find]
 include = ["roundthree*"]
 
+[tool.setuptools.package-data]
+roundthree = ["templates/*", "static/*", "prompts/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

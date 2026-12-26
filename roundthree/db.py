@@ -149,7 +149,14 @@ CREATE INDEX idx_messages_thread ON messages(thread_id);
 CREATE INDEX idx_receipts_client ON receipts(client_id);
 """
 
-MIGRATIONS = ((1, SCHEMA_V1),)
+SCHEMA_V2 = r"""
+CREATE TABLE app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2))
 
 
 def utcnow() -> str:
@@ -204,3 +211,13 @@ class Database:
     def fetchall(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         with self.connect() as connection:
             return list(connection.execute(sql, params).fetchall())
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self.fetchone("SELECT value FROM app_settings WHERE key=?", (key,))
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.execute(
+            "INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )

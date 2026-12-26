@@ -18,7 +18,7 @@ def test_migration_is_idempotent_and_complete(settings):
     rows = database.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
 
     assert EXPECTED_TABLES <= {row["name"] for row in rows}
-    assert database.fetchone("PRAGMA user_version")[0] == 1
+    assert database.fetchone("PRAGMA user_version")[0] == 2
     assert database.fetchone("PRAGMA foreign_keys")[0] == 1
     assert database.fetchone("PRAGMA journal_mode")[0].lower() == "wal"
 
