@@ -1,0 +1,13 @@
+{
+  "event_id": "demo-in-scope-event",
+  "event_type": "message.received",
+  "message": {
+    "id": "demo-in-scope-message",
+    "thread_id": "northpole-website",
+    "from": {"name": "Jane Frost", "email": "jane@northpolebakery.com"},
+    "to": ["roundthree@agentmail.to"],
+    "subject": "About page copy",
+    "date": "Tue, 29 Dec 2026 11:05:00 +0000",
+    "text": "Here's the copy for the About page"
+  }
+}

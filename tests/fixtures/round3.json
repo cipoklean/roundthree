@@ -1,0 +1,13 @@
+{
+  "event_id": "demo-round-3-event",
+  "event_type": "message.received",
+  "message": {
+    "id": "demo-round-3-message",
+    "thread_id": "northpole-logo",
+    "from": {"name": "Jane Frost", "email": "jane@northpolebakery.com"},
+    "to": ["roundthree@agentmail.to"],
+    "subject": "Re: Logo feedback",
+    "date": "Tue, 29 Dec 2026 10:42:00 +0000",
+    "text": "Hi Holly! Could we try the logo in a warmer red? Just one small tweak 🙂"
+  }
+}

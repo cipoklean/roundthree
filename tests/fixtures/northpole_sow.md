@@ -1,4 +1,7 @@
-# Northpole Bakery Statement of Work
+# Northpole Bakery — Statement of Work
+
+Client: Northpole Bakery
+Agency: Tinsel Studio
 
 Logo design: 1 primary logo + 2 variations.
 Logo design includes 2 revision rounds.

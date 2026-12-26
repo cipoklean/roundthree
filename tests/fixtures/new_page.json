@@ -1,0 +1,13 @@
+{
+  "event_id": "demo-new-page-event",
+  "event_type": "message.received",
+  "message": {
+    "id": "demo-new-page-message",
+    "thread_id": "northpole-website",
+    "from": {"name": "Jane Frost", "email": "jane@northpolebakery.com"},
+    "to": ["roundthree@agentmail.to"],
+    "subject": "Website addition",
+    "date": "Tue, 29 Dec 2026 11:00:00 +0000",
+    "text": "Can you also add a Careers page to the site?"
+  }
+}

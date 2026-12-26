@@ -23,7 +23,7 @@ dependencies = [
 dev = ["pytest>=8,<9", "pytest-asyncio>=0.24,<1"]
 
 [tool.setuptools.packages.find]
-include = ["roundthree*"]
+include = ["roundthree*", "scripts*"]
 
 [tool.setuptools.package-data]
 roundthree = ["templates/*", "static/*", "prompts/*"]

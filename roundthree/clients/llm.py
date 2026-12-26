@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+import httpx
 from pydantic import BaseModel, ValidationError
 
 from ..config import Settings
@@ -191,11 +192,12 @@ class OpenRouterLLM:
         self.gateway = gateway
 
     async def structured(self, prompt_name: str, payload: dict[str, Any], model: type[T], cheap: bool = False) -> T:
-        instructions = (Path(__file__).parent / "prompts" / f"{prompt_name}.md").read_text()
+        instructions = (Path(__file__).parents[1] / "prompts" / f"{prompt_name}.md").read_text()
         if PROMPT_INJECTION_POLICY not in instructions:
             raise RuntimeError(f"Prompt {prompt_name} is missing the injection policy")
         validation_error = ""
-        for attempt in range(2):
+        validation_attempts = 0
+        for attempt in range(3):
             content = ""
             try:
                 user = json.dumps(payload, ensure_ascii=False)
@@ -221,8 +223,17 @@ class OpenRouterLLM:
                 return model.model_validate(data)
             except ValidationError as exc:
                 validation_error = str(exc)
-            except (ValueError, KeyError, json.JSONDecodeError):
-                if attempt == 0:
+                validation_attempts += 1
+                if validation_attempts >= 2:
+                    break
+            except (ValueError, KeyError, json.JSONDecodeError) as exc:
+                validation_error = str(exc)
+                validation_attempts += 1
+                if validation_attempts >= 2:
+                    break
+            except (httpx.HTTPError, asyncio.TimeoutError) as exc:
+                validation_error = str(exc)
+                if attempt < 2:
                     await asyncio.sleep(0.5)
         raise ValueError(f"LLM output did not validate: {validation_error or content[:200]}")
 
