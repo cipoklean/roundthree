@@ -279,6 +279,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @app.get("/setup/health", response_class=HTMLResponse)
+    async def setup_health(request: Request):
+        if not _session(request):
+            return RedirectResponse("/setup", 303)
+        runtime = request.app.state.runtime
+        await runtime.gateway.discover()
+        last = runtime.db.fetchone("SELECT * FROM inbound_events ORDER BY received_at DESC LIMIT 1")
+        size = runtime.db.path.stat().st_size if runtime.db.path.exists() else 0
+        return templates.TemplateResponse(request=request, name="health.html", context={"statuses": runtime.gateway.statuses.values(), "webhook": runtime.db.get_setting("webhook_url"), "last": last, "data_dir": runtime.settings.data_dir, "size": size})
+
     @app.get("/clients/{slug}/invoice.csv")
     async def invoice_csv(request: Request, slug: str):
         db = request.app.state.db

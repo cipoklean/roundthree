@@ -1,0 +1,15 @@
+{{ report.headline }}
+
+$ caught: {{ money(report.total_caught, report.currency) }} · $ at risk: {{ money(report.total_at_risk, report.currency) }} · value waived: {{ money(report.total_waived, report.currency) }}
+{% for section in report.sections %}
+## {{ section.client.name }}
+Ledger:
+{% for line in section.ledger %}{{ line.item.title }} {{ line.bar }} {{ line.item.used_qty|round|int }} of {{ line.item.included_qty|round|int if line.item.included_qty is not none else '—' }}{% if line.over %} ({{ line.over|round|int }} over){% endif %}
+{% endfor %}New asks this week: {{ section.new_asks }}
+Open alerts: {{ section.open_alerts }}
+Change orders:
+{% for order in section.orders %}{{ order.number }} · {{ order.status }} · {{ money(order.amount_cents, order.currency) }}
+{% else %}None
+{% endfor %}$ caught: {{ money(section.caught, section.client.currency) }} · $ at risk: {{ money(section.at_risk, section.client.currency) }} · waived: {{ money(section.waived, section.client.currency) }}
+{% endfor %}
+RoundThree · reply SEND / FREE / IGNORE · dashboard: {{ dashboard_url }}

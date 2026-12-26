@@ -28,6 +28,12 @@ include = ["roundthree*"]
 [tool.setuptools.package-data]
 roundthree = ["templates/*", "static/*", "prompts/*"]
 
+[project.scripts]
+roundthree-seed-demo = "scripts.seed_demo:main"
+roundthree-simulate = "scripts.simulate_inbound:main"
+roundthree-report = "roundthree.report:main"
+roundthree-setup-link = "roundthree.setup_link:main"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
