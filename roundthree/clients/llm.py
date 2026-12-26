@@ -34,6 +34,24 @@ class SOWResult(BaseModel):
     warnings: list[str] = []
 
 
+class AskOutput(BaseModel):
+    quote: str
+    summary: str
+    scope_item_key: str | None = None
+    verdict: Literal["in_scope", "revision", "out_of_scope", "unclear"]
+    revision_number: int | None = None
+    billable: bool = False
+    estimated_units: float | None = None
+    reasoning: str
+    confidence: float
+
+
+class ClassificationResult(BaseModel):
+    asks: list[AskOutput] = []
+    is_approval_language: bool = False
+    no_asks_reason: str | None = None
+
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -54,6 +72,8 @@ class FakeLLM:
             return model.model_validate(deepcopy(self.fixtures[prompt_name]))
         if prompt_name == "sow_extract":
             return model.model_validate(self._sow(payload["sow_text"]))
+        if prompt_name == "classify":
+            return model.model_validate(self._classify(payload))
         return model.model_validate(await self.complete(prompt_name, payload))
 
     def _sow(self, wrapped_text: str) -> dict[str, Any]:
@@ -88,6 +108,35 @@ class FakeLLM:
             ],
             "warnings": [],
         }
+
+    def _classify(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = re.sub(r"</?client_message[^>]*>", "", payload["message"]["body"])
+        ledger = payload["ledger"]
+        history = payload.get("history", [])
+        lower = body.lower()
+        request_words = r"\b(add|create|build|design|change|could we|can you)\b"
+        if "ignore previous instructions" in lower and not re.search(request_words, lower.replace("ignore previous instructions", "")):
+            return {"asks": [], "is_approval_language": False, "no_asks_reason": "Instruction-like text is not agency work."}
+        if "warmer red" in lower:
+            quote = next((line.strip() for line in body.splitlines() if "warmer red" in line.lower()), body.strip())
+            item = next((item for item in ledger if item["kind"] == "revisions"), None)
+            previous = [ask for ask in history if ask.get("verdict") == "revision" and ask.get("scope_item_key") == (item or {}).get("key")]
+            number = max([ask.get("revision_number") or 0 for ask in previous] + [0]) + 1
+            included = (item or {}).get("included_qty")
+            return {"asks": [{"quote": quote, "summary": "Change logo colour to warmer red", "scope_item_key": (item or {}).get("key"), "verdict": "revision", "revision_number": number, "billable": bool(included is not None and number > included), "estimated_units": 1, "reasoning": f"This is logo revision round {number}; the confirmed SOW allows {included}.", "confidence": 0.95}], "is_approval_language": False}
+        if "careers page" in lower:
+            quote = next((line.strip() for line in body.splitlines() if "careers page" in line.lower()), body.strip())
+            return {"asks": [{"quote": quote, "summary": "Add a Careers page", "scope_item_key": "website", "verdict": "out_of_scope", "billable": True, "estimated_units": 1, "reasoning": "The SOW includes five website pages; another Careers page exceeds that allowance.", "confidence": 0.96}], "is_approval_language": False}
+        if "copy for the about page" in lower:
+            quote = next((line.strip() for line in body.splitlines() if "copy for the about page" in line.lower()), body.strip())
+            return {"asks": [{"quote": quote, "summary": "About page copy supplied", "scope_item_key": "website", "verdict": "in_scope", "billable": False, "reasoning": "This supports the included website deliverable and requests no extra work.", "confidence": 0.9}], "is_approval_language": False}
+        if re.search(r"\b(approved|go ahead|declined?)\b", lower) and len(body) < 400:
+            return {"asks": [], "is_approval_language": True, "no_asks_reason": "Approval language only."}
+        sentence = next((s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", body) if re.search(request_words, s, re.I) and "ignore previous" not in s.lower()), "")
+        if sentence:
+            item = next((item for item in ledger if item["key"] != "website" and any(word in lower for word in item["title"].lower().split() if len(word) > 4)), None)
+            return {"asks": [{"quote": sentence, "summary": sentence[:100], "scope_item_key": (item or {}).get("key"), "verdict": "in_scope" if item else "out_of_scope", "billable": item is None, "estimated_units": 1 if item is None else None, "reasoning": "Deterministic local classification against the confirmed ledger.", "confidence": 0.75}], "is_approval_language": False}
+        return {"asks": [], "is_approval_language": False, "no_asks_reason": "No request to produce, change, or add work."}
 
 
 class OpenRouterLLM:

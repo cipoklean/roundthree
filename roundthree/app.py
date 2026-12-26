@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
             secret_path.write_text(app.state.agentmail.webhook_secret)
             secret_path.chmod(0o600)
     ensure_setup_link(settings, app.state.db)
-    await recover_stuck(app.state.db)
+    await recover_stuck(app.state.db, settings, app.state.agentmail, app.state.llm)
     try:
         yield
     finally:
@@ -110,13 +110,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not event_id:
             return JSONResponse({"error": "Missing event id"}, status_code=400)
         db = request.app.state.db
-        await recover_stuck(db)
+        await recover_stuck(db, request.app.state.settings, request.app.state.agentmail, request.app.state.llm)
         with db.transaction() as connection:
             cursor = connection.execute("INSERT OR IGNORE INTO inbound_events(event_id,received_at,payload) VALUES(?,?,?)", (event_id, utcnow(), raw.decode()))
             inserted = cursor.rowcount == 1
         if not inserted:
             return {"status": "duplicate"}
-        background_tasks.add_task(process_event, db, event_id)
+        background_tasks.add_task(process_event, db, event_id, request.app.state.settings, request.app.state.agentmail, request.app.state.llm)
         return {"status": "accepted"}
 
     @app.get("/new-client", response_class=HTMLResponse)

@@ -156,7 +156,19 @@ CREATE TABLE app_settings (
 );
 """
 
-MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2))
+SCHEMA_V3 = r"""
+ALTER TABLE messages ADD COLUMN raw_body TEXT NOT NULL DEFAULT '';
+CREATE TABLE revision_usage (
+  id INTEGER PRIMARY KEY,
+  scope_item_id INTEGER NOT NULL REFERENCES scope_items(id),
+  revision_number INTEGER NOT NULL,
+  ask_id INTEGER NOT NULL UNIQUE REFERENCES asks(id),
+  created_at TEXT NOT NULL,
+  UNIQUE(scope_item_id, revision_number)
+);
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3))
 
 
 def utcnow() -> str:
