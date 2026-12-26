@@ -2,8 +2,37 @@ from __future__ import annotations
 
 import os
 import secrets
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
+
+
+DEFAULT_ENV_FILE = Path("/home/sprite/roundthree/.env")
+
+
+def load_env_file() -> None:
+    path = Path(os.getenv("RT_ENV_FILE", str(DEFAULT_ENV_FILE)))
+    if not path.is_file():
+        return
+    for line_number, raw_line in enumerate(path.read_text().splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if not separator or not key.isidentifier():
+            raise ValueError(f"Invalid environment file entry on line {line_number}")
+        value = value.strip()
+        if value.startswith(("\'", "\"")):
+            parts = shlex.split(value, comments=True)
+            if len(parts) != 1:
+                raise ValueError(f"Invalid quoted value on line {line_number}")
+            value = parts[0]
+        else:
+            value = value.split(" #", 1)[0].strip()
+        os.environ.setdefault(key, value)
 
 
 @dataclass(slots=True)
@@ -28,6 +57,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        load_env_file()
         data_dir = Path(os.getenv("RT_DATA_DIR", "/home/sprite/roundthree/data"))
         mode = os.getenv("RT_MODE", "sprite" if Path("/.fly").exists() else "local")
         public_base_url = os.getenv("RT_PUBLIC_BASE_URL")

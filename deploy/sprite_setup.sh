@@ -3,9 +3,18 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-/home/sprite/roundthree}"
 PYTHON="${PYTHON:-python3.12}"
-RT_DATA_DIR="${RT_DATA_DIR:-$APP_DIR/data}"
-export RT_DATA_DIR
 cd "$APP_DIR"
+
+if [[ ! -f "$APP_DIR/.env" ]]; then
+  echo "Create $APP_DIR/.env from .env.example before running setup."
+  exit 1
+fi
+set -a
+. "$APP_DIR/.env"
+set +a
+RT_ENV_FILE="${RT_ENV_FILE:-$APP_DIR/.env}"
+RT_DATA_DIR="${RT_DATA_DIR:-$APP_DIR/data}"
+export RT_ENV_FILE RT_DATA_DIR
 
 "$PYTHON" -m venv .venv
 .venv/bin/pip install -e .
@@ -42,7 +51,7 @@ if ! sprite-env service list 2>/dev/null | grep -q 'http'; then
   sprite-env service register http --port 8080 --protocol http -- "$APP_DIR/.venv/bin/uvicorn" roundthree.app:app --host 0.0.0.0 --port 8080
 fi
 
-echo "Make the service public: fly sprites config update -o \"$ORG\" \"$SPRITE\" --url-auth public"
+echo "Make the service public: fly sprites config update -o \"${ORG:-ORG}\" \"${SPRITE:-SPRITE}\" --url-auth public"
 echo "Create the weekly automation from your machine with flyctl >= 0.5.34:"
 echo "fly sprites automations create -o \"${ORG:-ORG}\" \"${SPRITE:-SPRITE}\" weekly-report --cron '0 9 * * MON' --timezone \"${RT_TIMEZONE:-UTC}\" --exec --after sleep_if_woken --timeout 10m -- $APP_DIR/.venv/bin/python -m roundthree.report --send"
 

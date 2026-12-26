@@ -70,7 +70,7 @@ Provider requests carry **no `Authorization` header**. The connector gateway inj
 
 ## Security model
 
-- **No provider keys on the Sprite.** AgentMail, OpenRouter, AssemblyAI and optional Box traffic goes through the connector gateway. `.env` files are ignored.
+- **No provider keys on the Sprite.** AgentMail, OpenRouter, AssemblyAI and optional Box traffic goes through the connector gateway. The git-ignored `.env` contains only application settings, never provider credentials.
 - **Small public surface.** Only health, signed webhooks, one-time setup/actions, login and static assets bypass the dashboard session. Other routes redirect to login.
 - **Signed actions are not side effects on GET.** Links use random 32-byte tokens, store only SHA-256 hashes, expire, and work once. GET displays a confirmation page; POST performs the action.
 - **Webhooks are authenticated.** Svix signature verification and timestamp checks happen before storage or processing. Event IDs are deduplicated.
@@ -148,17 +148,15 @@ RT_MODE=local RT_AM_EMAIL=holly@example.test RT_DATA_DIR=/tmp/roundthree-tests .
 3. Set the environment and run the idempotent setup script inside the Sprite:
 
    ```bash
-   export RT_MODE=sprite
-   export RT_PUBLIC_BASE_URL=https://<your-sprite-url>
-   export RT_AM_EMAIL=<your-email>
-   export RT_AGENCY_NAME='<your-agency>'
-   export RT_TIMEZONE=UTC
+   cp .env.example .env
+   chmod 600 .env
+   # Edit .env with your Sprite URL, AM email, agency and timezone.
    export ORG=<your-org>
    export SPRITE=<your-sprite-name>
    bash deploy/sprite_setup.sh
    ```
 
-   The script creates `.venv`, installs the app, checks connector state, prepares the data directory, registers the `http` service if needed, checks `/healthz`, and prints the one-time setup link.
+   The script creates `.venv`, installs the app, checks connector state, prepares the data directory, registers the `http` service if needed, checks `/healthz`, and prints the one-time setup link. Both the service and weekly report load `/home/sprite/roundthree/.env`; shell environment values, when present, take precedence.
 
 4. If the service URL is not already public, make it public. RoundThree still enforces its own application authentication:
 
