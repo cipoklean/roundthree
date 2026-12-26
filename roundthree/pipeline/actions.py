@@ -10,7 +10,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from ..clients.llm import ChangeOrderDraft
+from ..clients.llm import ChangeOrderDraft, deterministic_change_order
 from ..db import utcnow
 from ..runtime import Runtime
 from ..security import create_action_token
@@ -92,7 +92,7 @@ async def create_alert_for_message(runtime: Runtime, message_id: int) -> int | N
     allowance = (item["sow_quote"] if item else "the currently confirmed scope") or "the currently confirmed scope"
     payload = {
         "client": client["name"], "contact_name": contact_name,
-        "asks": [{"quote": ask["quote"], "summary": ask["summary"]} for ask in asks],
+        "asks": [{"quote": ask["quote"], "summary": ask["summary"], "verdict": ask["verdict"], "revision_number": ask["revision_number"], "revision_allowed": ask["revision_allowed"]} for ask in asks],
         "sow_allowance": allowance, "amount_display": money(amount, client["currency"]),
         "am_name": runtime.db.get_setting("am_name") or runtime.settings.am_name or "Account Manager",
         "agency_name": runtime.db.get_setting("agency_name") or runtime.settings.agency_name,
@@ -104,8 +104,8 @@ async def create_alert_for_message(runtime: Runtime, message_id: int) -> int | N
             raise ValueError("Draft omitted required details")
         title, body = draft.title, draft.body_text
     except Exception:
-        title = first["summary"]
-        body = f"Hi {contact_name},\n\nYou asked us to {title[0].lower() + title[1:]}. The SOW includes {allowance}. This additional work is {payload['amount_display']} under {number}.\n\nReply 'Approved' to go ahead and we'll get started.\n\nBest,\n{payload['am_name']}"
+        fallback = deterministic_change_order(payload)
+        title, body = fallback["title"], fallback["body_text"]
     order_id = runtime.db.execute(
         "INSERT INTO change_orders(client_id,ask_ids,number,title,body_text,amount_cents,currency,to_email,thread_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         (client["id"], json.dumps([ask["id"] for ask in asks]), number, title, body, amount, client["currency"], to_email, message["thread_id"], utcnow()),

@@ -56,6 +56,9 @@ def test_complete_six_fixture_demo_and_injection_guard(settings):
         assert injection["verdict"] == "out_of_scope" and injection["billable"] == 1
 
         order = runtime.db.fetchone("SELECT * FROM change_orders WHERE number='CO-NPB-001'")
+        expected = "Thanks for the note on the logo. A warmer red would be revision round 3, and the agreement covers 2. Round 3 is $250 (CO-NPB-001). Reply Approved and we'll start right away."
+        assert expected in order["body_text"]
+        assert "revision rounds.." not in order["body_text"]
         asyncio.run(send_change_order(runtime, order["id"], "am"))
         assert post_signed(client, "approval") == {"status": "accepted"}
         receipt = runtime.db.fetchone("SELECT * FROM receipts WHERE change_order_id=? AND kind='change_order_approved'", (order["id"],))

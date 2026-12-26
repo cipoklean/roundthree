@@ -73,6 +73,26 @@ class AnswerResult(BaseModel):
 T = TypeVar("T", bound=BaseModel)
 
 
+def deterministic_change_order(payload: dict[str, Any]) -> dict[str, Any]:
+    first = payload["asks"][0]
+    title = payload.get("short_title") or first["summary"]
+    number = payload["number"]
+    amount = payload["amount_display"]
+    revision = first.get("revision_number")
+    if revision:
+        allowed = first.get("revision_allowed")
+        allowed_display = f"{allowed:g}" if isinstance(allowed, (int, float)) else str(allowed)
+        if "warmer red" in first["summary"].lower():
+            opening = "Thanks for the note on the logo. A warmer red"
+        else:
+            opening = "Thanks for the note on the logo. This change" if "logo" in first["summary"].lower() else "Thanks for your note. This change"
+        message = f"{opening} would be revision round {revision}, and the agreement covers {allowed_display}. Round {revision} is {amount} ({number}). Reply Approved and we'll start right away."
+    else:
+        allowance = payload["sow_allowance"].rstrip(".")
+        message = f"Thanks for your note. {first['summary']} is outside the current agreement, which covers {allowance}. This additional work is {amount} ({number}). Reply Approved and we'll start right away."
+    body = f"Hi {payload['contact_name']},\n\n{message}\n\nBest,\n{payload['am_name']}"
+    return {"title": title, "body_text": body}
+
 class FakeLLM:
     def __init__(self, settings: Settings, fixtures: dict[str, dict[str, Any]] | None = None):
         self.settings = settings
@@ -163,8 +183,7 @@ class FakeLLM:
         return {"asks": [], "is_approval_language": False, "no_asks_reason": "No request to produce, change, or add work."}
 
     def _change_order(self, payload: dict[str, Any]) -> dict[str, Any]:
-        summary = payload["asks"][0]["summary"]
-        return {"title": payload.get("short_title") or summary, "body_text": f"Hi {payload['contact_name']},\n\nYou asked us to {summary[0].lower() + summary[1:]}. The SOW includes {payload['sow_allowance']}. This additional work is {payload['amount_display']} under {payload['number']}.\n\nReply 'Approved' to go ahead and we'll get started.\n\nBest,\n{payload['am_name']}"}
+        return deterministic_change_order(payload)
 
     def _approval(self, payload: dict[str, Any]) -> dict[str, Any]:
         body = re.sub(r"</?client_message[^>]*>", "", payload["message"]["body"])
