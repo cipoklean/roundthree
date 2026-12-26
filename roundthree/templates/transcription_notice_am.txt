@@ -1,0 +1,5 @@
+Got a recording but transcription isn't connected.
+
+Connect AssemblyAI on the health page: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}

@@ -13,6 +13,6 @@ def test_healthz_uses_local_mode_and_ready_database(settings):
         "service": "roundthree",
         "mode": "local",
         "database": "ready",
-        "schema_version": 6,
+        "schema_version": 7,
     }
     assert settings.database_path.exists()

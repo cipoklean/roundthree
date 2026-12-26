@@ -16,6 +16,7 @@ from .extract import clean_message, parse_forwarded, strip_signature
 from .router import normalize_email, route_message
 
 log = logging.getLogger(__name__)
+AUDIO_EXTENSIONS = {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".webm"}
 
 
 def _event_message(payload: dict) -> dict:
@@ -104,31 +105,59 @@ async def process_payload(db: Database, event_id: str, payload: dict, settings, 
         speaker_email = from_email
         speaker_name = from_name
         subject = message.get("subject")
-    if not body:
+    if not body and not message.get("attachments"):
         return True
-    if db.fetchone("SELECT id FROM messages WHERE agentmail_message_id=?", (message_id,)):
-        return False
-    message_pk = db.execute(
+    existing = db.fetchone("SELECT id FROM messages WHERE agentmail_message_id=?", (message_id,))
+    new_message = existing is None
+    message_pk = existing["id"] if existing else db.execute(
         "INSERT INTO messages(agentmail_message_id,thread_id,client_id,direction,from_email,from_name,to_emails,cc_emails,subject,sent_at,body_text,raw_body,source_kind,role) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (message_id, thread_id, route.client_id, "inbound", speaker_email, speaker_name, json.dumps(_addresses(message.get("to"))), json.dumps(_addresses(message.get("cc"))), subject, _sent_at(message), body, raw, source_kind, route.role),
     )
-    if runtime and route.gmail_forwarding:
+    if new_message and runtime and route.gmail_forwarding:
         await email_am(runtime, "Finish Gmail forwarding", "gmail_forwarding_relay", body=raw)
-    elif runtime and route.unknown:
+    elif new_message and runtime and route.unknown:
         links = []
         for client in db.fetchall("SELECT * FROM clients WHERE status='active'"):
             token = create_action_token(db, f"assign_client:{client['id']}", message_pk)
             links.append({"name": client["name"], "url": dashboard_link(runtime, f"/a/{token}")})
         ignore_token = create_action_token(db, "ignore_unknown", message_pk)
         await email_am(runtime, "Unknown sender, which client is this?", "unknown_sender_am", sender=speaker_email, email_subject=subject or "", links=links, ignore_url=dashboard_link(runtime, f"/a/{ignore_token}"))
-    elif runtime and route.role == "am" and not forwarded:
+    elif new_message and runtime and route.role == "am" and not forwarded:
         await handle_am_message(runtime, message_pk, message)
-    elif route.client_id and route.role == "client":
+    elif new_message and route.client_id and route.role == "client":
         decision = await detect_approval(runtime, message_pk) if runtime else None
         if decision not in {"approve", "decline", "work_approved"}:
             await classify_message(db, llm, message_pk)
             if runtime:
                 await create_alert_for_message(runtime, message_pk)
+    if runtime and route.client_id and route.role == "client":
+        for index, attachment in enumerate(message.get("attachments") or []):
+            filename = attachment.get("filename") or attachment.get("name") or f"recording-{index}.m4a"
+            content_type = attachment.get("content_type") or attachment.get("mime_type") or ""
+            if not (content_type.startswith("audio/") or any(filename.lower().endswith(ext) for ext in AUDIO_EXTENSIONS)):
+                continue
+            external_transcript_id = f"{message_id}:transcript:{index}"
+            if db.fetchone("SELECT id FROM messages WHERE agentmail_message_id=?", (external_transcript_id,)):
+                continue
+            try:
+                job = db.fetchone("SELECT text FROM transcript_jobs WHERE event_id=? AND attachment_name=? AND status='done'", (event_id, filename))
+                if job:
+                    transcript = job["text"]
+                else:
+                    attachment_id = str(attachment.get("id") or attachment.get("attachment_id") or index)
+                    content = await agentmail.download_attachment(message_id, attachment_id)
+                    transcript = await runtime.transcriber.transcribe(content, filename, event_id)
+            except Exception:
+                await email_am(runtime, "Recording received, transcription unavailable", "transcription_notice_am", route.client_id, dashboard_url=dashboard_link(runtime, "/setup/health"))
+                continue
+            kind = "voice_note" if "voice" in filename.lower() or "note" in filename.lower() else "call_transcript"
+            db.execute(
+                "INSERT INTO messages(agentmail_message_id,thread_id,client_id,direction,from_email,from_name,to_emails,cc_emails,subject,sent_at,body_text,raw_body,source_kind,role) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (external_transcript_id, thread_id, route.client_id, "inbound", speaker_email, speaker_name, "[]", "[]", subject, _sent_at(message), transcript, transcript, kind, route.role),
+            )
+            transcript_message = db.fetchone("SELECT id FROM messages WHERE agentmail_message_id=?", (external_transcript_id,))
+            await classify_message(db, llm, transcript_message["id"])
+            await create_alert_for_message(runtime, transcript_message["id"])
     if runtime:
         await dispatch_due_alerts(runtime)
     return False

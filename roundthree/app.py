@@ -67,7 +67,7 @@ async def lifespan(app: FastAPI):
     await app.state.gateway.discover()
     app.state.agentmail = make_agentmail(settings, app.state.db, app.state.gateway)
     app.state.llm = make_llm(settings, app.state.db, app.state.gateway)
-    app.state.transcriber = make_transcriber(settings)
+    app.state.transcriber = make_transcriber(settings, app.state.db, app.state.gateway)
     app.state.box = make_box(settings)
     app.state.runtime = Runtime(settings, app.state.db, app.state.gateway, app.state.agentmail, app.state.llm, app.state.transcriber, app.state.box)
     if isinstance(app.state.agentmail, FakeAgentMail):
@@ -77,6 +77,8 @@ async def lifespan(app: FastAPI):
             secret_path.chmod(0o600)
     if not app.state.db.get_setting("dashboard_passphrase"):
         ensure_setup_link(settings, app.state.db)
+    if hasattr(app.state.transcriber, "resume_jobs"):
+        await app.state.transcriber.resume_jobs()
     await recover_stuck(app.state.db, settings, app.state.agentmail, app.state.llm, app.state.runtime)
     scheduler = asyncio.create_task(_alert_scheduler(app.state.runtime))
     try:

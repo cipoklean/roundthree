@@ -92,6 +92,14 @@ class FakeAgentMail(AgentMailBase):
         original = self.messages.get(message_id, {})
         return self._record_outbox(to=to, cc=cc, subject=f"Re: {original.get('subject', '')}", text=text, html=html, reply_to=message_id, thread_id=original.get("thread_id") or f"thread-{len(self.outbox) + 1}")
 
+    async def download_attachment(self, message_id: str, attachment_id: str) -> bytes:
+        message = await self.get_message(message_id)
+        for index, attachment in enumerate(message.get("attachments", [])):
+            if str(attachment.get("id") or attachment.get("attachment_id") or index) == str(attachment_id):
+                content = attachment.get("content", b"")
+                return base64.b64decode(content) if isinstance(content, str) else content
+        raise KeyError(f"Unknown attachment {attachment_id}")
+
 
 class AgentMail(AgentMailBase):
     def __init__(self, settings: Settings, db: Database, gateway: Gateway):
@@ -138,6 +146,10 @@ class AgentMail(AgentMailBase):
         self._record(to + cc, f"Reply to {message_id}", change_order_id)
         response = await self.gateway.request("agentmail", "POST", f"/v0/inboxes/{self.db.get_setting('inbox_id')}/messages/{message_id}/reply", json={"text": text, "html": html, "cc": cc})
         return response.json()
+
+    async def download_attachment(self, message_id: str, attachment_id: str) -> bytes:
+        response = await self.gateway.request("agentmail", "GET", f"/v0/inboxes/{self.db.get_setting('inbox_id')}/messages/{message_id}/attachments/{attachment_id}")
+        return response.content
 
 
 def make_agentmail(settings: Settings, db: Database | None = None, gateway: Gateway | None = None) -> AgentMailBase:

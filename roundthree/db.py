@@ -208,7 +208,19 @@ CREATE TRIGGER receipts_fts_ai AFTER INSERT ON receipts BEGIN
 END;
 """
 
-MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5), (6, SCHEMA_V6))
+SCHEMA_V7 = r"""
+CREATE TABLE transcript_jobs (
+  id INTEGER PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES inbound_events(event_id),
+  transcript_id TEXT NOT NULL,
+  attachment_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  text TEXT,
+  created_at TEXT NOT NULL
+);
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5), (6, SCHEMA_V6), (7, SCHEMA_V7))
 
 
 def utcnow() -> str:
