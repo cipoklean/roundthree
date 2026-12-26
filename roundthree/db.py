@@ -190,7 +190,25 @@ SCHEMA_V5 = r"""
 ALTER TABLE receipts ADD COLUMN detail TEXT NOT NULL DEFAULT '{}';
 """
 
-MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5))
+SCHEMA_V6 = r"""
+CREATE VIRTUAL TABLE messages_fts USING fts5(body_text, subject, content='messages', content_rowid='id');
+CREATE VIRTUAL TABLE asks_fts USING fts5(summary, quote, content='asks', content_rowid='id');
+CREATE VIRTUAL TABLE receipts_fts USING fts5(quote, subject, content='receipts', content_rowid='id');
+INSERT INTO messages_fts(rowid,body_text,subject) SELECT id,body_text,coalesce(subject,'') FROM messages;
+INSERT INTO asks_fts(rowid,summary,quote) SELECT id,summary,quote FROM asks;
+INSERT INTO receipts_fts(rowid,quote,subject) SELECT id,quote,coalesce(subject,'') FROM receipts;
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid,body_text,subject) VALUES (new.id,new.body_text,coalesce(new.subject,''));
+END;
+CREATE TRIGGER asks_fts_ai AFTER INSERT ON asks BEGIN
+  INSERT INTO asks_fts(rowid,summary,quote) VALUES (new.id,new.summary,new.quote);
+END;
+CREATE TRIGGER receipts_fts_ai AFTER INSERT ON receipts BEGIN
+  INSERT INTO receipts_fts(rowid,quote,subject) VALUES (new.id,new.quote,coalesce(new.subject,''));
+END;
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5), (6, SCHEMA_V6))
 
 
 def utcnow() -> str:

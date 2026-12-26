@@ -64,6 +64,11 @@ class ApprovalResult(BaseModel):
     confidence: float
 
 
+class AnswerResult(BaseModel):
+    answer: str
+    citations: list[dict[str, Any]] = []
+
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -90,6 +95,8 @@ class FakeLLM:
             return model.model_validate(self._change_order(payload))
         if prompt_name == "approval":
             return model.model_validate(self._approval(payload))
+        if prompt_name == "answer":
+            return model.model_validate(self._answer(payload))
         return model.model_validate(await self.complete(prompt_name, payload))
 
     def _sow(self, wrapped_text: str) -> dict[str, Any]:
@@ -165,6 +172,17 @@ class FakeLLM:
         quote = next((line.strip() for line in body.splitlines() if line.strip()), "")
         orders = payload.get("change_orders", [])
         return {"decision": decision, "change_order_number": orders[0]["number"] if orders and decision in ("approve", "decline") else None, "quote": quote, "confidence": 0.96 if decision in ("approve", "decline") else 0.8}
+
+    def _answer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        question = payload["question"].lower()
+        context = payload.get("context", [])
+        if "blue logo" in question:
+            receipt = next((item for item in context if item["type"] == "receipt" and "blue" in item.get("text", "").lower()), None)
+            if receipt:
+                return {"answer": "Jane approved the blue logo: “Love the blue one, approved!”", "citations": [{"type": "receipt", "id": receipt["id"]}]}
+        if not context:
+            return {"answer": "I couldn't find a record of that.", "citations": []}
+        return {"answer": "I found a related record, shown in the citation below.", "citations": [{"type": context[0]["type"], "id": context[0]["id"]}]}
 
 
 class OpenRouterLLM:

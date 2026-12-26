@@ -1,0 +1,5 @@
+{{ answer }}
+
+{% for citation in citations %}{{ citation.label }}: {{ citation.url }}
+{% endfor %}
+{% include 'am_footer.txt' %}

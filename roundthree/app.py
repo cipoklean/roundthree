@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import re
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from svix import Webhook, WebhookVerificationError
@@ -22,6 +25,7 @@ from .gateway import Gateway
 from .pipeline.actions import dismiss_order, dispatch_due_alerts, send_change_order, waive_order
 from .pipeline.commands import execute_command
 from .pipeline.processor import process_event, recover_stuck
+from .qa import answer_question
 from .runtime import Runtime
 from .security import consume_action_token, create_action_token, csrf_token, get_action_token, hash_passphrase, make_session, valid_csrf, valid_session, verify_passphrase
 from .setup_link import ensure_setup_link
@@ -265,10 +269,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "client": client,
                 "items": db.fetchall("SELECT * FROM scope_items WHERE client_id=? ORDER BY id", (client["id"],)),
                 "exclusions": db.fetchall("SELECT * FROM exclusions WHERE client_id=?", (client["id"],)),
+                "asks": db.fetchall("SELECT a.*,m.from_email,m.from_name,m.sent_at,m.subject FROM asks a JOIN messages m ON m.id=a.message_id WHERE a.client_id=? ORDER BY a.id DESC LIMIT 100", (client["id"],)),
+                "orders": db.fetchall("SELECT * FROM change_orders WHERE client_id=? ORDER BY id DESC", (client["id"],)),
+                "receipts": db.fetchall("SELECT * FROM receipts WHERE client_id=? ORDER BY id DESC LIMIT 50", (client["id"],)),
                 "domains": json.loads(client["domains"]),
                 "agent_email": request.app.state.agentmail.agent_address,
             },
         )
+
+    @app.get("/clients/{slug}/invoice.csv")
+    async def invoice_csv(request: Request, slug: str):
+        db = request.app.state.db
+        client = db.fetchone("SELECT * FROM clients WHERE slug=?", (slug,))
+        if not client:
+            return HTMLResponse("Client not found", status_code=404)
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["change_order", "title", "approved_at", "amount", "currency", "approver", "receipt", "receipt_sha256"])
+        rows = db.fetchall("SELECT co.*,r.id AS receipt_id,r.approved_at,r.approver_email,r.content_sha256 FROM change_orders co JOIN receipts r ON r.change_order_id=co.id AND r.kind='change_order_approved' WHERE co.client_id=? AND co.status='approved' ORDER BY co.id", (client["id"],))
+        for row in rows:
+            writer.writerow([row["number"], row["title"], row["approved_at"], f"{row['amount_cents']/100:.2f}", row["currency"], row["approver_email"], f"{request.app.state.settings.public_base_url}/receipts/{row['receipt_id']}", row["content_sha256"]])
+        return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{slug}-approved-change-orders.csv"'})
 
     @app.get("/clients/{slug}/ledger/edit", response_class=HTMLResponse)
     async def ledger_page(request: Request, slug: str, review: int = 0):
@@ -328,6 +349,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             confirm_ledger(db, client["id"])
         return RedirectResponse(f"/clients/{slug}", status_code=303)
 
+    @app.get("/ask", response_class=HTMLResponse)
+    async def ask_page(request: Request):
+        return templates.TemplateResponse(request=request, name="ask.html", context={"answer": None, "citations": [], "question": ""})
+
+    @app.post("/ask", response_class=HTMLResponse)
+    async def ask_submit(request: Request):
+        form = await request.form()
+        _check_csrf(request, form)
+        question = str(form.get("question", "")).strip()
+        answer, citations = await answer_question(request.app.state.runtime, question) if question else ("Ask a question about your clients.", [])
+        return templates.TemplateResponse(request=request, name="ask.html", context={"answer": answer, "citations": citations, "question": question})
+
     @app.get("/receipts", response_class=HTMLResponse)
     async def receipts_page(request: Request, q: str = ""):
         like = f"%{q}%"
@@ -345,8 +378,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def dashboard(request: Request):
-        clients = request.app.state.db.fetchall("SELECT c.*,(SELECT COUNT(*) FROM asks a WHERE a.client_id=c.id AND a.billable=1 AND a.status IN ('logged','alerted','change_order_sent')) AS open_alerts FROM clients c WHERE c.status!='archived' ORDER BY c.name")
-        return templates.TemplateResponse(request=request, name="dashboard.html", context={"clients": clients})
+        db = request.app.state.db
+        month = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+        cards = []
+        for client in db.fetchall("SELECT * FROM clients WHERE status!='archived' ORDER BY name"):
+            items = db.fetchall("SELECT * FROM scope_items WHERE client_id=? AND confirmed=1 ORDER BY id", (client["id"],))
+            alerts = db.fetchone("SELECT COUNT(*) AS count FROM asks WHERE client_id=? AND billable=1 AND status IN ('logged','alerted','change_order_sent')", (client["id"],))["count"]
+            caught = db.fetchone("SELECT coalesce(sum(amount_cents),0) AS total FROM change_orders WHERE client_id=? AND status='approved' AND decided_at>=?", (client["id"], month))["total"]
+            risk = db.fetchone("SELECT coalesce(sum(estimated_cents),0) AS total FROM asks WHERE client_id=? AND billable=1 AND status IN ('logged','alerted','change_order_sent')", (client["id"],))["total"]
+            cards.append({"client": client, "items": items, "alerts": alerts, "caught": caught, "risk": risk})
+        activity = db.fetchall("SELECT * FROM audit_log ORDER BY id DESC LIMIT 20")
+        return templates.TemplateResponse(request=request, name="dashboard.html", context={"cards": cards, "activity": activity})
 
     @app.get("/change-orders/{order_id}", response_class=HTMLResponse)
     async def change_order_page(request: Request, order_id: int, notice: str | None = None):
