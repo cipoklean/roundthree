@@ -1,0 +1,7 @@
+Gmail sent a forwarding confirmation for your agent inbox.
+
+Open the confirmation link below in Gmail to finish setup. RoundThree has not clicked it.
+
+{{ body }}
+
+{% include 'am_footer.txt' %}

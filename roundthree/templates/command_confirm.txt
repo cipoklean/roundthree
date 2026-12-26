@@ -1,0 +1,7 @@
+Verify this email command: {{ command }}
+
+Confirm: {{ confirm_url }}
+
+The command was not run because SPF/DKIM verification was not present.
+
+{% include 'am_footer.txt' %}

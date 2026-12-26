@@ -1,0 +1,5 @@
+{{ orders|length }} scope alerts arrived for {{ client.name }} within 10 minutes.
+{% for item in orders %}{{ item.number }} · {{ item.title }} · {{ money(item.amount_cents, item.currency) }}
+{% endfor %}Review: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}

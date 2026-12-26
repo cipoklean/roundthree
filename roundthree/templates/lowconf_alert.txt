@@ -1,0 +1,11 @@
+Worth a look? {{ client.name }} sent something that may need your review.
+
+> {% for ask in asks %}{{ ask.quote }}
+> {% endfor %}
+{{ asks[0].reasoning }}
+
+Draft change order: {{ urls.edit }}
+It's free this time: {{ urls.waive }}
+Not an ask: {{ urls.dismiss }}
+
+{% include 'am_footer.txt' %}

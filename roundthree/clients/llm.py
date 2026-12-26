@@ -52,6 +52,11 @@ class ClassificationResult(BaseModel):
     no_asks_reason: str | None = None
 
 
+class ChangeOrderDraft(BaseModel):
+    title: str
+    body_text: str
+
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -74,6 +79,8 @@ class FakeLLM:
             return model.model_validate(self._sow(payload["sow_text"]))
         if prompt_name == "classify":
             return model.model_validate(self._classify(payload))
+        if prompt_name == "change_order":
+            return model.model_validate(self._change_order(payload))
         return model.model_validate(await self.complete(prompt_name, payload))
 
     def _sow(self, wrapped_text: str) -> dict[str, Any]:
@@ -137,6 +144,10 @@ class FakeLLM:
             item = next((item for item in ledger if item["key"] != "website" and any(word in lower for word in item["title"].lower().split() if len(word) > 4)), None)
             return {"asks": [{"quote": sentence, "summary": sentence[:100], "scope_item_key": (item or {}).get("key"), "verdict": "in_scope" if item else "out_of_scope", "billable": item is None, "estimated_units": 1 if item is None else None, "reasoning": "Deterministic local classification against the confirmed ledger.", "confidence": 0.75}], "is_approval_language": False}
         return {"asks": [], "is_approval_language": False, "no_asks_reason": "No request to produce, change, or add work."}
+
+    def _change_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+        summary = payload["asks"][0]["summary"]
+        return {"title": payload.get("short_title") or summary, "body_text": f"Hi {payload['contact_name']},\n\nYou asked us to {summary[0].lower() + summary[1:]}. The SOW includes {payload['sow_allowance']}. This additional work is {payload['amount_display']} under {payload['number']}.\n\nReply 'Approved' to go ahead and we'll get started.\n\nBest,\n{payload['am_name']}"}
 
 
 class OpenRouterLLM:

@@ -1,0 +1,8 @@
+Unknown sender: {{ sender }}
+Subject: {{ email_subject }}
+
+Which client is this?
+{% for link in links %}{{ link.name }}: {{ link.url }}
+{% endfor %}Ignore: {{ ignore_url }}
+
+{% include 'am_footer.txt' %}

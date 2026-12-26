@@ -1,0 +1,19 @@
+{{ client.name }} may be outside the agreed scope.
+
+Client quote, from {{ message.from_name or message.from_email }} at {{ message.sent_at }} ({{ message.source_kind }}):
+> {% for ask in asks %}{{ ask.quote }}
+> {% endfor %}
+Why: {{ item.sow_quote if item else 'No matching confirmed ledger item.' }}
+Used / allowed: {{ item.used_qty if item else '—' }} / {{ item.included_qty if item else '—' }}
+Estimate: {{ amount }}
+Change order: {{ order.number }}
+
+DRAFT CHANGE ORDER
+{{ order.body_text }}
+
+Send to client: {{ urls.send }}
+Edit first: {{ urls.edit }}
+It's free this time: {{ urls.waive }}
+Not an ask: {{ urls.dismiss }}
+
+{% include 'am_footer.txt' %}

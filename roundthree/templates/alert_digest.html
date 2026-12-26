@@ -1,0 +1,1 @@
+<div style="font-family:system-ui,sans-serif"><h2>{{ orders|length }} scope alerts for {{ client.name }}</h2><ul>{% for item in orders %}<li>{{ item.number }} · {{ item.title }} · {{ money(item.amount_cents, item.currency) }}</li>{% endfor %}</ul>{% include 'am_footer.html' %}</div>

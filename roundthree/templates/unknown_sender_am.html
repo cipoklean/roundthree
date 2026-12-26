@@ -1,0 +1,1 @@
+<div style="font-family:system-ui,sans-serif"><h2>Unknown sender</h2><p>{{ sender }}<br>{{ email_subject }}</p><ul>{% for link in links %}<li><a href="{{ link.url }}">{{ link.name }}</a></li>{% endfor %}</ul><p><a href="{{ ignore_url }}">Ignore</a></p>{% include 'am_footer.html' %}</div>

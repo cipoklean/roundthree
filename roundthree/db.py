@@ -168,7 +168,25 @@ CREATE TABLE revision_usage (
 );
 """
 
-MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3))
+SCHEMA_V4 = r"""
+CREATE TABLE pending_alerts (
+  id INTEGER PRIMARY KEY,
+  change_order_id INTEGER NOT NULL UNIQUE REFERENCES change_orders(id),
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  due_at TEXT NOT NULL,
+  sent_at TEXT,
+  low_confidence INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE outbound_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  recipients TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  change_order_id INTEGER REFERENCES change_orders(id)
+);
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4))
 
 
 def utcnow() -> str:

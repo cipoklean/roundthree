@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 
 from .db import Database, utcnow
@@ -52,3 +53,38 @@ def consume_action_token(db: Database, token: str, action: str) -> int | None:
 
 def sign(value: str, secret: str) -> str:
     return hmac.new(secret.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def hash_passphrase(passphrase: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+def verify_passphrase(passphrase: str, encoded: str) -> bool:
+    try:
+        salt_hex, digest_hex = encoded.split("$", 1)
+        actual = hashlib.scrypt(passphrase.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
+        return hmac.compare_digest(actual.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def make_session(secret: str, days: int = 30) -> str:
+    expiry = str(int(time.time()) + days * 86400)
+    return f"{expiry}.{sign('session:' + expiry, secret)}"
+
+
+def valid_session(token: str | None, secret: str) -> bool:
+    if not token or "." not in token:
+        return False
+    expiry, signature = token.split(".", 1)
+    return expiry.isdigit() and int(expiry) > time.time() and hmac.compare_digest(signature, sign("session:" + expiry, secret))
+
+
+def csrf_token(session: str, secret: str) -> str:
+    return sign("csrf:" + session, secret)
+
+
+def valid_csrf(token: str, session: str, secret: str) -> bool:
+    return hmac.compare_digest(token, csrf_token(session, secret))

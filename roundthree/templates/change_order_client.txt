@@ -1,0 +1,4 @@
+{{ order.body_text }}
+
+---
+{{ order.number }} · {{ amount }} · {{ agency_name }}

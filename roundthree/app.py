@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
@@ -18,12 +19,38 @@ from .clients.transcribe import make_transcriber
 from .config import Settings
 from .db import Database, utcnow
 from .gateway import Gateway
+from .pipeline.actions import dismiss_order, dispatch_due_alerts, send_change_order, waive_order
+from .pipeline.commands import execute_command
 from .pipeline.processor import process_event, recover_stuck
-from .security import get_action_token
+from .runtime import Runtime
+from .security import consume_action_token, create_action_token, csrf_token, get_action_token, hash_passphrase, make_session, valid_csrf, valid_session, verify_passphrase
 from .setup_link import ensure_setup_link
 from .sow import confirm_ledger, extract_document_text, extract_ledger, slugify, store_sow
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def _session(request: Request) -> str | None:
+    token = request.cookies.get("rt_session")
+    return token if valid_session(token, request.app.state.settings.app_secret) else None
+
+
+def _check_csrf(request: Request, form) -> None:
+    session = _session(request)
+    if not session or not valid_csrf(str(form.get("csrf", "")), session, request.app.state.settings.app_secret):
+        raise PermissionError("Invalid form token")
+
+
+templates.env.globals["csrf"] = lambda request: csrf_token(request.cookies.get("rt_session", ""), request.app.state.settings.app_secret)
+
+
+async def _alert_scheduler(runtime: Runtime) -> None:
+    while True:
+        await asyncio.sleep(15)
+        try:
+            await dispatch_due_alerts(runtime)
+        except Exception:
+            pass
 
 
 @asynccontextmanager
@@ -38,16 +65,20 @@ async def lifespan(app: FastAPI):
     app.state.llm = make_llm(settings, app.state.db, app.state.gateway)
     app.state.transcriber = make_transcriber(settings)
     app.state.box = make_box(settings)
+    app.state.runtime = Runtime(settings, app.state.db, app.state.gateway, app.state.agentmail, app.state.llm, app.state.transcriber, app.state.box)
     if isinstance(app.state.agentmail, FakeAgentMail):
         secret_path = settings.data_dir / "webhook_secret"
         if not secret_path.exists():
             secret_path.write_text(app.state.agentmail.webhook_secret)
             secret_path.chmod(0o600)
-    ensure_setup_link(settings, app.state.db)
-    await recover_stuck(app.state.db, settings, app.state.agentmail, app.state.llm)
+    if not app.state.db.get_setting("dashboard_passphrase"):
+        ensure_setup_link(settings, app.state.db)
+    await recover_stuck(app.state.db, settings, app.state.agentmail, app.state.llm, app.state.runtime)
+    scheduler = asyncio.create_task(_alert_scheduler(app.state.runtime))
     try:
         yield
     finally:
+        scheduler.cancel()
         await app.state.gateway.close()
 
 
@@ -56,6 +87,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is not None:
         app.state.settings = settings
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
+
+    @app.exception_handler(PermissionError)
+    async def permission_denied(request: Request, exc: PermissionError):
+        return HTMLResponse("Forbidden", status_code=403)
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        path = request.url.path
+        public = path in {"/healthz", "/webhooks/agentmail", "/login", "/setup"} or path.startswith("/static/") or path.startswith("/a/")
+        if public or _session(request):
+            return await call_next(request)
+        return RedirectResponse("/login", status_code=303)
 
     @app.get("/healthz")
     async def healthz(request: Request) -> dict[str, object]:
@@ -68,30 +111,78 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "schema_version": database.fetchone("PRAGMA user_version")[0],
         }
 
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        return templates.TemplateResponse(request=request, name="login.html", context={"error": None})
+
+    @app.post("/login")
+    async def login(request: Request):
+        form = await request.form()
+        encoded = request.app.state.db.get_setting("dashboard_passphrase")
+        if not encoded or not verify_passphrase(str(form.get("passphrase", "")), encoded):
+            return templates.TemplateResponse(request=request, name="login.html", context={"error": "That passphrase did not match."}, status_code=401)
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie("rt_session", make_session(request.app.state.settings.app_secret), max_age=30 * 86400, httponly=True, secure=True, samesite="lax")
+        return response
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        form = await request.form()
+        _check_csrf(request, form)
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie("rt_session")
+        return response
+
     @app.get("/setup", response_class=HTMLResponse)
-    async def setup_inbox_page(request: Request, k: str):
-        if not get_action_token(request.app.state.db, k, "setup"):
+    async def setup_page(request: Request, k: str, step: int | None = None):
+        db = request.app.state.db
+        if not get_action_token(db, k, "setup"):
             return HTMLResponse("Invalid or expired setup link", status_code=401)
-        return templates.TemplateResponse(request=request, name="setup_inbox.html", context={"k": k, "agent_email": request.app.state.agentmail.agent_address, "error": None})
+        current = step or (1 if not db.get_setting("agency_name") else 2 if not db.get_setting("inbox_id") else 3)
+        return templates.TemplateResponse(request=request, name="setup_inbox.html", context={"k": k, "step": current, "agent_email": request.app.state.agentmail.agent_address, "error": None})
 
     @app.post("/setup", response_class=HTMLResponse)
-    async def setup_inbox(request: Request):
+    async def setup_submit(request: Request):
         form = await request.form()
         token = str(form.get("k", ""))
         if not get_action_token(request.app.state.db, token, "setup"):
             return HTMLResponse("Invalid or expired setup link", status_code=401)
+        step = int(form.get("step", "1"))
+        settings = request.app.state.settings
+        db = request.app.state.db
         try:
-            await request.app.state.agentmail.ensure_inbox()
-            url = f"{request.app.state.settings.public_base_url}/webhooks/agentmail"
-            webhook = await request.app.state.agentmail.ensure_webhook(url)
-            secret = webhook.get("secret") or webhook.get("signing_secret") or (webhook.get("webhook") or {}).get("secret")
-            if secret:
-                path = request.app.state.settings.data_dir / "webhook_secret"
-                path.write_text(secret)
-                path.chmod(0o600)
-            return templates.TemplateResponse(request=request, name="setup_inbox.html", context={"k": token, "agent_email": request.app.state.agentmail.agent_address, "connected": True, "error": None})
+            if step == 1:
+                values = {key: str(form.get(key, "")).strip() for key in ("agency_name", "am_name", "am_email", "timezone", "currency")}
+                if not values["agency_name"] or not values["am_email"]:
+                    raise ValueError("Agency name and AM email are required.")
+                values["am_email"] = values["am_email"].lower()
+                for key, value in values.items():
+                    db.set_setting(key, value)
+                    setattr(settings, key, value)
+                if not db.fetchone("SELECT id FROM rate_card WHERE client_id IS NULL LIMIT 1"):
+                    db.execute("INSERT INTO rate_card(client_id,label,unit,rate_cents) VALUES(NULL,'Extra revision round','round',25000)")
+                    db.execute("INSERT INTO rate_card(client_id,label,unit,rate_cents) VALUES(NULL,'Hourly','hour',9500)")
+                return RedirectResponse(f"/setup?k={token}&step=2", status_code=303)
+            if step == 2:
+                await request.app.state.agentmail.ensure_inbox()
+                url = f"{settings.public_base_url}/webhooks/agentmail"
+                webhook = await request.app.state.agentmail.ensure_webhook(url)
+                secret = webhook.get("secret") or webhook.get("signing_secret") or (webhook.get("webhook") or {}).get("secret")
+                if secret:
+                    path = settings.data_dir / "webhook_secret"
+                    path.write_text(secret)
+                    path.chmod(0o600)
+                return RedirectResponse(f"/setup?k={token}&step=3", status_code=303)
+            passphrase = str(form.get("passphrase", ""))
+            if len(passphrase) < 10:
+                raise ValueError("Use at least 10 characters for the dashboard passphrase.")
+            db.set_setting("dashboard_passphrase", hash_passphrase(passphrase))
+            consume_action_token(db, token, "setup")
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie("rt_session", make_session(settings.app_secret), max_age=30 * 86400, httponly=True, secure=True, samesite="lax")
+            return response
         except Exception as exc:
-            return templates.TemplateResponse(request=request, name="setup_inbox.html", context={"k": token, "agent_email": request.app.state.agentmail.agent_address, "error": str(exc)[:200]}, status_code=400)
+            return templates.TemplateResponse(request=request, name="setup_inbox.html", context={"k": token, "step": step, "agent_email": request.app.state.agentmail.agent_address, "error": str(exc)[:200]}, status_code=400)
 
     @app.post("/webhooks/agentmail")
     async def agentmail_webhook(request: Request, background_tasks: BackgroundTasks):
@@ -110,13 +201,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not event_id:
             return JSONResponse({"error": "Missing event id"}, status_code=400)
         db = request.app.state.db
-        await recover_stuck(db, request.app.state.settings, request.app.state.agentmail, request.app.state.llm)
+        await recover_stuck(db, request.app.state.settings, request.app.state.agentmail, request.app.state.llm, request.app.state.runtime)
         with db.transaction() as connection:
             cursor = connection.execute("INSERT OR IGNORE INTO inbound_events(event_id,received_at,payload) VALUES(?,?,?)", (event_id, utcnow(), raw.decode()))
             inserted = cursor.rowcount == 1
         if not inserted:
             return {"status": "duplicate"}
-        background_tasks.add_task(process_event, db, event_id, request.app.state.settings, request.app.state.agentmail, request.app.state.llm)
+        background_tasks.add_task(process_event, db, event_id, request.app.state.settings, request.app.state.agentmail, request.app.state.llm, request.app.state.runtime)
         return {"status": "accepted"}
 
     @app.get("/new-client", response_class=HTMLResponse)
@@ -126,6 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/new-client")
     async def new_client(request: Request):
         form = await request.form()
+        _check_csrf(request, form)
         upload = form.get("sow")
         name = str(form.get("name", "")).strip()
         if not name or upload is None or not getattr(upload, "filename", None):
@@ -197,6 +289,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not client:
             return HTMLResponse("Client not found", status_code=404)
         form = await request.form()
+        _check_csrf(request, form)
         ids = form.getlist("item_id")
         deleted = set(form.getlist("delete"))
         keep = []
@@ -235,6 +328,84 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             confirm_ledger(db, client["id"])
         return RedirectResponse(f"/clients/{slug}", status_code=303)
 
-    return app
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard(request: Request):
+        clients = request.app.state.db.fetchall("SELECT c.*,(SELECT COUNT(*) FROM asks a WHERE a.client_id=c.id AND a.billable=1 AND a.status IN ('logged','alerted','change_order_sent')) AS open_alerts FROM clients c WHERE c.status!='archived' ORDER BY c.name")
+        return templates.TemplateResponse(request=request, name="dashboard.html", context={"clients": clients})
 
+    @app.get("/change-orders/{order_id}", response_class=HTMLResponse)
+    async def change_order_page(request: Request, order_id: int, notice: str | None = None):
+        db = request.app.state.db
+        order = db.fetchone("SELECT * FROM change_orders WHERE id=?", (order_id,))
+        if not order:
+            return HTMLResponse("Change order not found", status_code=404)
+        client = db.fetchone("SELECT * FROM clients WHERE id=?", (order["client_id"],))
+        asks = db.fetchall("SELECT * FROM asks WHERE id IN (SELECT value FROM json_each(?))", (order["ask_ids"],))
+        return templates.TemplateResponse(request=request, name="change_order.html", context={"order": order, "client": client, "asks": asks, "notice": notice})
+
+    @app.post("/change-orders/{order_id}")
+    async def change_order_save(request: Request, order_id: int):
+        form = await request.form()
+        _check_csrf(request, form)
+        db = request.app.state.db
+        order = db.fetchone("SELECT * FROM change_orders WHERE id=?", (order_id,))
+        if not order:
+            return HTMLResponse("Change order not found", status_code=404)
+        action = str(form.get("action", "save"))
+        if action in {"save", "send"} and order["status"] == "draft":
+            amount = round(float(form.get("amount", "0")) * 100)
+            db.execute("UPDATE change_orders SET title=?,body_text=?,amount_cents=? WHERE id=?", (str(form.get("title", "")), str(form.get("body_text", "")), amount, order_id))
+        if action == "send":
+            await send_change_order(request.app.state.runtime, order_id, "am")
+            return RedirectResponse(f"/change-orders/{order_id}?notice=Sent", status_code=303)
+        if action == "waive":
+            await waive_order(request.app.state.runtime, order_id)
+        if action == "dismiss":
+            await dismiss_order(request.app.state.runtime, order_id)
+        return RedirectResponse(f"/change-orders/{order_id}?notice=Saved", status_code=303)
+
+    @app.get("/a/{token}", response_class=HTMLResponse)
+    async def action_confirm(request: Request, token: str):
+        row = get_action_token(request.app.state.db, token)
+        return templates.TemplateResponse(request=request, name="action.html", context={"valid": bool(row), "token": token, "action": row["action"] if row else ""}, status_code=200 if row else 410)
+
+    @app.post("/a/{token}", response_class=HTMLResponse)
+    async def action_perform(request: Request, token: str):
+        runtime = request.app.state.runtime
+        row = get_action_token(runtime.db, token)
+        if not row:
+            return templates.TemplateResponse(request=request, name="action.html", context={"valid": False, "token": token, "action": ""}, status_code=410)
+        action = row["action"]
+        target_id = consume_action_token(runtime.db, token, action)
+        if target_id is None:
+            return templates.TemplateResponse(request=request, name="action.html", context={"valid": False, "token": token, "action": ""}, status_code=410)
+        if action == "send_co":
+            order = runtime.db.fetchone("SELECT * FROM change_orders WHERE id=?", (target_id,))
+            await send_change_order(runtime, target_id, "am")
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": f"Sent to {order['to_email']}."})
+        if action == "waive":
+            await waive_order(runtime, target_id)
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": "Marked as free this time."})
+        if action == "dismiss":
+            await dismiss_order(runtime, target_id)
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": "Dismissed. No email was sent."})
+        if action == "edit_co":
+            return RedirectResponse(f"/change-orders/{target_id}", status_code=303)
+        if action == "am_command":
+            command = runtime.db.get_setting(f"am_command:{target_id}", "")
+            result = await execute_command(runtime, target_id, command)
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": result})
+        if action.startswith("assign_client:"):
+            from .pipeline.classify import classify_message
+            from .pipeline.actions import create_alert_for_message
+            client_id = int(action.split(":", 1)[1])
+            runtime.db.execute("UPDATE messages SET client_id=?,role='client' WHERE id=?", (client_id, target_id))
+            await classify_message(runtime.db, runtime.llm, target_id)
+            await create_alert_for_message(runtime, target_id)
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": "Client assigned and message classified."})
+        if action == "ignore_unknown":
+            return templates.TemplateResponse(request=request, name="action_done.html", context={"message": "Sender ignored."})
+        return HTMLResponse("Unknown action", status_code=400)
+
+    return app
 app = create_app()

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from roundthree.app import create_app
 from roundthree.clients.llm import FakeLLM, ScopeItemOutput, SOWResult
 from roundthree.db import Database, utcnow
-from roundthree.security import PROMPT_INJECTION_POLICY
+from roundthree.security import PROMPT_INJECTION_POLICY, csrf_token, make_session
 from roundthree.sow import confirm_ledger, extract_document_text, extract_ledger
 
 FIXTURE = Path(__file__).parent / "fixtures" / "northpole_sow.md"
@@ -70,9 +70,12 @@ def test_sow_prompt_contains_injection_policy():
 
 def test_new_client_review_edit_add_delete_and_confirm(settings):
     with TestClient(create_app(settings)) as client:
+        session = make_session(settings.app_secret)
+        client.cookies.set("rt_session", session)
+        csrf = csrf_token(session, settings.app_secret)
         response = client.post(
             "/new-client",
-            data={"name": "Northpole Bakery", "domains": "northpolebakery.com", "contact_name": "Jane Frost", "contact_email": "jane@northpolebakery.com", "can_approve": "0"},
+            data={"name": "Northpole Bakery", "domains": "northpolebakery.com", "contact_name": "Jane Frost", "contact_email": "jane@northpolebakery.com", "can_approve": "0", "csrf": csrf},
             files={"sow": ("northpole_sow.md", FIXTURE.read_bytes(), "text/markdown")},
             follow_redirects=False,
         )
@@ -83,7 +86,7 @@ def test_new_client_review_edit_add_delete_and_confirm(settings):
         assert review.status_code == 200
         assert "Logo revision rounds" in review.text
         items = db.fetchall("SELECT * FROM scope_items WHERE client_id=? ORDER BY id", (stored["id"],))
-        data = []
+        data = [("csrf", csrf)]
         for index, item in enumerate(items):
             if index == 0:
                 data.append(("delete", str(item["id"])))

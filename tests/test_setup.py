@@ -10,7 +10,7 @@ def test_setup_creates_inbox_webhook_and_private_secret(settings):
     with TestClient(create_app(settings)) as client:
         token = (settings.data_dir / "setup_url").read_text().strip().rsplit("k=", 1)[1]
         page = client.get("/setup", params={"k": token})
-        response = client.post("/setup", data={"k": token})
+        response = client.post("/setup", data={"k": token, "step": 2})
         db = client.app.state.db
 
     assert page.status_code == 200

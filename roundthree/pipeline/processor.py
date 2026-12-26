@@ -7,7 +7,10 @@ from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any
 
 from ..db import Database, utcnow
+from ..security import create_action_token
+from .actions import create_alert_for_message, dashboard_link, dispatch_due_alerts, email_am
 from .classify import classify_message
+from .commands import handle_am_message
 from .extract import clean_message, parse_forwarded, strip_signature
 from .router import normalize_email, route_message
 
@@ -43,7 +46,9 @@ def _sent_at(message: dict) -> str:
     return str(value)
 
 
-async def process_event(db: Database, event_id: str, settings=None, agentmail=None, llm=None) -> None:
+async def process_event(db: Database, event_id: str, settings=None, agentmail=None, llm=None, runtime=None) -> None:
+    if runtime:
+        settings, agentmail, llm = runtime.settings, runtime.agentmail, runtime.llm
     with db.transaction() as connection:
         event = connection.execute("SELECT * FROM inbound_events WHERE event_id=?", (event_id,)).fetchone()
         if not event or event["status"] in {"done", "ignored"} or event["attempts"] >= 3:
@@ -51,7 +56,7 @@ async def process_event(db: Database, event_id: str, settings=None, agentmail=No
         connection.execute("UPDATE inbound_events SET status='processing',attempts=attempts+1,error=NULL WHERE event_id=?", (event_id,))
     try:
         event = db.fetchone("SELECT payload FROM inbound_events WHERE event_id=?", (event_id,))
-        ignored = await process_payload(db, event_id, json.loads(event["payload"]), settings, agentmail, llm)
+        ignored = await process_payload(db, event_id, json.loads(event["payload"]), settings, agentmail, llm, runtime)
         db.execute("UPDATE inbound_events SET status=? WHERE event_id=?", ("ignored" if ignored else "done", event_id))
     except Exception as exc:
         log.exception("Event %s failed", event_id)
@@ -60,7 +65,7 @@ async def process_event(db: Database, event_id: str, settings=None, agentmail=No
         db.execute("UPDATE inbound_events SET status=?,error=? WHERE event_id=?", (status, str(exc)[:200], event_id))
 
 
-async def process_payload(db: Database, event_id: str, payload: dict, settings, agentmail, llm) -> bool:
+async def process_payload(db: Database, event_id: str, payload: dict, settings, agentmail, llm, runtime=None) -> bool:
     if (payload.get("event_type") or payload.get("type") or "message.received") != "message.received":
         return True
     message = _event_message(payload)
@@ -106,13 +111,28 @@ async def process_payload(db: Database, event_id: str, payload: dict, settings, 
         "INSERT INTO messages(agentmail_message_id,thread_id,client_id,direction,from_email,from_name,to_emails,cc_emails,subject,sent_at,body_text,raw_body,source_kind,role) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (message_id, thread_id, route.client_id, "inbound", speaker_email, speaker_name, json.dumps(_addresses(message.get("to"))), json.dumps(_addresses(message.get("cc"))), subject, _sent_at(message), body, raw, source_kind, route.role),
     )
-    if route.client_id and route.role == "client":
+    if runtime and route.gmail_forwarding:
+        await email_am(runtime, "Finish Gmail forwarding", "gmail_forwarding_relay", body=raw)
+    elif runtime and route.unknown:
+        links = []
+        for client in db.fetchall("SELECT * FROM clients WHERE status='active'"):
+            token = create_action_token(db, f"assign_client:{client['id']}", message_pk)
+            links.append({"name": client["name"], "url": dashboard_link(runtime, f"/a/{token}")})
+        ignore_token = create_action_token(db, "ignore_unknown", message_pk)
+        await email_am(runtime, "Unknown sender, which client is this?", "unknown_sender_am", sender=speaker_email, email_subject=subject or "", links=links, ignore_url=dashboard_link(runtime, f"/a/{ignore_token}"))
+    elif runtime and route.role == "am" and not forwarded:
+        await handle_am_message(runtime, message_pk, message)
+    elif route.client_id and route.role == "client":
         await classify_message(db, llm, message_pk)
+        if runtime:
+            await create_alert_for_message(runtime, message_pk)
+    if runtime:
+        await dispatch_due_alerts(runtime)
     return False
 
 
-async def recover_stuck(db: Database, settings=None, agentmail=None, llm=None) -> None:
+async def recover_stuck(db: Database, settings=None, agentmail=None, llm=None, runtime=None) -> None:
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
     events = db.fetchall("SELECT event_id FROM inbound_events WHERE status IN ('received','processing') AND received_at<? ORDER BY id", (cutoff,))
     for event in events:
-        await process_event(db, event["event_id"], settings, agentmail, llm)
+        await process_event(db, event["event_id"], settings, agentmail, llm, runtime)
