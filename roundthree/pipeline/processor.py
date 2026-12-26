@@ -9,6 +9,7 @@ from typing import Any
 from ..db import Database, utcnow
 from ..security import create_action_token
 from .actions import create_alert_for_message, dashboard_link, dispatch_due_alerts, email_am
+from .approvals import detect_approval
 from .classify import classify_message
 from .commands import handle_am_message
 from .extract import clean_message, parse_forwarded, strip_signature
@@ -123,9 +124,11 @@ async def process_payload(db: Database, event_id: str, payload: dict, settings, 
     elif runtime and route.role == "am" and not forwarded:
         await handle_am_message(runtime, message_pk, message)
     elif route.client_id and route.role == "client":
-        await classify_message(db, llm, message_pk)
-        if runtime:
-            await create_alert_for_message(runtime, message_pk)
+        decision = await detect_approval(runtime, message_pk) if runtime else None
+        if decision not in {"approve", "decline", "work_approved"}:
+            await classify_message(db, llm, message_pk)
+            if runtime:
+                await create_alert_for_message(runtime, message_pk)
     if runtime:
         await dispatch_due_alerts(runtime)
     return False

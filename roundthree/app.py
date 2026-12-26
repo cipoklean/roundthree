@@ -328,6 +328,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             confirm_ledger(db, client["id"])
         return RedirectResponse(f"/clients/{slug}", status_code=303)
 
+    @app.get("/receipts", response_class=HTMLResponse)
+    async def receipts_page(request: Request, q: str = ""):
+        like = f"%{q}%"
+        receipts = request.app.state.db.fetchall("SELECT r.*,c.name AS client_name,c.slug,co.number FROM receipts r JOIN clients c ON c.id=r.client_id LEFT JOIN change_orders co ON co.id=r.change_order_id WHERE (?='' OR c.name LIKE ? OR r.quote LIKE ? OR r.approved_at LIKE ? OR r.approver_email LIKE ?) ORDER BY r.id DESC LIMIT 200", (q, like, like, like, like))
+        return templates.TemplateResponse(request=request, name="receipts.html", context={"receipts": receipts, "q": q})
+
+    @app.get("/receipts/{receipt_id}", response_class=HTMLResponse)
+    async def receipt_page(request: Request, receipt_id: int):
+        db = request.app.state.db
+        receipt = db.fetchone("SELECT r.*,c.name AS client_name,c.slug,co.number FROM receipts r JOIN clients c ON c.id=r.client_id LEFT JOIN change_orders co ON co.id=r.change_order_id WHERE r.id=?", (receipt_id,))
+        if not receipt:
+            return HTMLResponse("Receipt not found", status_code=404)
+        message = db.fetchone("SELECT * FROM messages WHERE id=?", (receipt["message_id"],))
+        return templates.TemplateResponse(request=request, name="receipt.html", context={"receipt": receipt, "message": message, "detail": json.loads(receipt["detail"])})
+
     @app.get("/", response_class=HTMLResponse)
     async def dashboard(request: Request):
         clients = request.app.state.db.fetchall("SELECT c.*,(SELECT COUNT(*) FROM asks a WHERE a.client_id=c.id AND a.billable=1 AND a.status IN ('logged','alerted','change_order_sent')) AS open_alerts FROM clients c WHERE c.status!='archived' ORDER BY c.name")

@@ -186,7 +186,11 @@ CREATE TABLE outbound_log (
 );
 """
 
-MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4))
+SCHEMA_V5 = r"""
+ALTER TABLE receipts ADD COLUMN detail TEXT NOT NULL DEFAULT '{}';
+"""
+
+MIGRATIONS = ((1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5))
 
 
 def utcnow() -> str:

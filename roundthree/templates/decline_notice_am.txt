@@ -1,0 +1,6 @@
+{{ client.name }} declined {{ order.number }}.
+
+“{{ receipt.quote }}”
+Receipt saved: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}

@@ -57,6 +57,13 @@ class ChangeOrderDraft(BaseModel):
     body_text: str
 
 
+class ApprovalResult(BaseModel):
+    decision: Literal["approve", "decline", "question", "unrelated"]
+    change_order_number: str | None = None
+    quote: str = ""
+    confidence: float
+
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -81,6 +88,8 @@ class FakeLLM:
             return model.model_validate(self._classify(payload))
         if prompt_name == "change_order":
             return model.model_validate(self._change_order(payload))
+        if prompt_name == "approval":
+            return model.model_validate(self._approval(payload))
         return model.model_validate(await self.complete(prompt_name, payload))
 
     def _sow(self, wrapped_text: str) -> dict[str, Any]:
@@ -148,6 +157,14 @@ class FakeLLM:
     def _change_order(self, payload: dict[str, Any]) -> dict[str, Any]:
         summary = payload["asks"][0]["summary"]
         return {"title": payload.get("short_title") or summary, "body_text": f"Hi {payload['contact_name']},\n\nYou asked us to {summary[0].lower() + summary[1:]}. The SOW includes {payload['sow_allowance']}. This additional work is {payload['amount_display']} under {payload['number']}.\n\nReply 'Approved' to go ahead and we'll get started.\n\nBest,\n{payload['am_name']}"}
+
+    def _approval(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = re.sub(r"</?client_message[^>]*>", "", payload["message"]["body"])
+        lower = body.lower()
+        decision = "decline" if re.search(r"\b(decline|not approved|no thanks)\b", lower) else "approve" if re.search(r"\b(approved|go ahead)\b", lower) else "question" if "?" in body else "unrelated"
+        quote = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        orders = payload.get("change_orders", [])
+        return {"decision": decision, "change_order_number": orders[0]["number"] if orders and decision in ("approve", "decline") else None, "quote": quote, "confidence": 0.96 if decision in ("approve", "decline") else 0.8}
 
 
 class OpenRouterLLM:

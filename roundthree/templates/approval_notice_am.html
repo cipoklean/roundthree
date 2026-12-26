@@ -1,0 +1,1 @@
+<div style="font-family:system-ui,sans-serif"><h2 style="color:#176b4d">✅ {{ client.name }} approved {{ order.number }}</h2><p>{{ amount }}. Receipt saved.</p><blockquote>{{ receipt.quote }}</blockquote><p>{{ receipt.approver_name or receipt.approver_email }} · {{ receipt.approved_at }}</p><p><a href="{{ dashboard_url }}">View receipt</a></p>{% include 'am_footer.html' %}</div>

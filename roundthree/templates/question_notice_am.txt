@@ -1,0 +1,7 @@
+{{ client.name }} has a question about {{ order.number }}.
+
+{{ message.body_text }}
+
+No reply was sent. Review: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}

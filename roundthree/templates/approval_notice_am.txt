@@ -1,0 +1,8 @@
+✅ {{ client.name }} approved {{ order.number }} ({{ amount }}). Receipt saved.
+
+“{{ receipt.quote }}”
+{{ receipt.approver_name or receipt.approver_email }} · {{ receipt.approved_at }}
+
+View receipt: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}
