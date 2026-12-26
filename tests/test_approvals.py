@@ -107,3 +107,24 @@ def test_work_approval_outside_change_order_thread(settings):
 
     assert receipt["kind"] == "work_approved"
     assert receipt["quote"] == "Love the blue one, approved!"
+
+
+def test_draft_change_order_approval_alerts_am_without_receipt(settings):
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        client_id, ask_id, order_id = seed_sent_order(runtime)
+        runtime.db.execute("UPDATE change_orders SET status='draft',sent_at=NULL WHERE id=?", (order_id,))
+        runtime.db.execute("UPDATE asks SET status='alerted' WHERE id=?", (ask_id,))
+        message_id = add_reply(runtime, client_id, "Approved, go ahead!", external_id="draft-approval")
+
+        result = asyncio.run(detect_approval(runtime, message_id))
+
+        assert result == "unsent_change_order"
+        assert runtime.db.fetchone("SELECT COUNT(*) AS count FROM receipts")["count"] == 0
+        assert runtime.db.fetchone("SELECT status FROM change_orders WHERE id=?", (order_id,))["status"] == "draft"
+        assert runtime.db.fetchone("SELECT status FROM asks WHERE id=?", (ask_id,))["status"] == "alerted"
+
+    assert len(runtime.agentmail.outbox) == 1
+    assert runtime.agentmail.outbox[0]["to"] == [settings.am_email]
+    assert "no approval receipt created" in runtime.agentmail.outbox[0]["subject"]
+    assert "has not been sent" in runtime.agentmail.outbox[0]["text"]

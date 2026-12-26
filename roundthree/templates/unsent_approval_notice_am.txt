@@ -1,0 +1,9 @@
+{{ message.from_name or message.from_email }} replied to the thread for {{ order.number }}:
+
+{{ message.body_text }}
+
+{% if order.sent_at %}The change order is now {{ order.status }}, so this reply needs review.{% else %}That change order is still {{ order.status }} and has not been sent.{% endif %} No approval receipt was created and no reply was sent to the client.
+
+Review: {{ dashboard_url }}
+
+{% include 'am_footer.txt' %}

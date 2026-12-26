@@ -126,7 +126,7 @@ async def process_payload(db: Database, event_id: str, payload: dict, settings, 
         await handle_am_message(runtime, message_pk, message)
     elif new_message and route.client_id and route.role == "client":
         decision = await detect_approval(runtime, message_pk) if runtime else None
-        if decision not in {"approve", "decline", "work_approved"}:
+        if decision not in {"approve", "decline", "work_approved", "unsent_change_order"}:
             await classify_message(db, llm, message_pk)
             if runtime:
                 await create_alert_for_message(runtime, message_pk)
